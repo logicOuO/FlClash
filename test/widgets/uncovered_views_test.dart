@@ -154,6 +154,7 @@ void main() {
     await tester.pump();
 
     expect(find.byType(AboutView), findsOneWidget);
+    expect(find.text('0.0.0+1'), findsOneWidget);
     expect(find.text('Telegram'), findsOneWidget);
     expect(tester.takeException(), null);
 

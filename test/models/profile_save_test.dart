@@ -70,5 +70,74 @@ void main() {
       final savedFile = await profile.file;
       expect(await savedFile.readAsString(), 'proxies: []');
     });
+
+    test('preserves a selected node when only its name changes', () async {
+      final profile = Profile.normal(label: 'p').copyWith(
+        selectedMap: {'Selector': 'node|962GB|338D', 'Other': 'DIRECT'},
+      );
+      final savedFile = await profile.file;
+      await savedFile.writeAsString('''
+proxies:
+  - name: node|962GB|338D
+    type: vless
+    server: example.com
+    port: 443
+    tls: true
+    alpn: [h2, http/1.1]
+''');
+      final bytes = Uint8List.fromList(
+        utf8.encode('''
+proxies:
+  - port: 443
+    name: node|932GB|337D
+    server: example.com
+    type: vless
+    tls: true
+    alpn: [h2, http/1.1]
+'''),
+      );
+
+      final saved = await profile.saveFile(bytes, validate: (_) async => '');
+
+      expect(saved.selectedMap, {
+        'Selector': 'node|932GB|337D',
+        'Other': 'DIRECT',
+      });
+      expect(await savedFile.readAsBytes(), bytes);
+    });
+
+    for (final scenario in {
+      'changed endpoint': [
+        {'name': 'new', 'type': 'vless', 'server': 'other.example'},
+      ],
+      'ambiguous identity': [
+        {'name': 'new-a', 'type': 'vless', 'server': 'example.com'},
+        {'name': 'new-b', 'type': 'vless', 'server': 'example.com'},
+      ],
+      'existing name': [
+        {'name': 'old', 'type': 'vless', 'server': 'other.example'},
+        {'name': 'new', 'type': 'vless', 'server': 'example.com'},
+      ],
+    }.entries) {
+      test('does not migrate selection for ${scenario.key}', () async {
+        final profile = Profile.normal(
+          label: 'p',
+        ).copyWith(selectedMap: {'Selector': 'old'});
+        await (await profile.file).writeAsString(
+          jsonEncode({
+            'proxies': [
+              {'name': 'old', 'type': 'vless', 'server': 'example.com'},
+            ],
+          }),
+        );
+        final bytes = Uint8List.fromList(
+          utf8.encode(jsonEncode({'proxies': scenario.value})),
+        );
+
+        final saved = await profile.saveFile(bytes, validate: (_) async => '');
+
+        expect(saved.selectedMap, profile.selectedMap);
+      });
+    }
   });
 }

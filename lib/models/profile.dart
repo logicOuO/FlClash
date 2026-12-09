@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
+import 'package:yaml/yaml.dart' show loadYaml, YamlException;
 
 import 'clash_config.dart';
 
@@ -201,8 +202,52 @@ extension ProfileExtension on Profile {
       throw MessageException(message);
     }
     final mFile = await file;
+    final selections = await _restoreRenamedSelections(mFile, tempFile);
     await tempFile.copy(mFile.path);
     await tempFile.safeDelete();
-    return copyWith(lastUpdateDate: DateTime.now());
+    return copyWith(lastUpdateDate: DateTime.now(), selectedMap: selections);
+  }
+
+  Future<Map<String, String>> _restoreRenamedSelections(
+    File previous,
+    File replacement,
+  ) async {
+    if (selectedMap.isEmpty) return selectedMap;
+    Object? oldConfig;
+    Object? newConfig;
+    try {
+      oldConfig = loadYaml(await previous.readAsString());
+      newConfig = loadYaml(await replacement.readAsString());
+    } on YamlException {
+      return selectedMap;
+    }
+    if (oldConfig is! Map || newConfig is! Map) return selectedMap;
+    final oldProxies = oldConfig['proxies'];
+    final newProxies = newConfig['proxies'];
+    if (oldProxies is! List || newProxies is! List) return selectedMap;
+    final candidates = newProxies.whereType<Map>().toList();
+    final names = {
+      ...candidates.map((proxy) => proxy['name']),
+      if (newConfig['proxy-groups'] case final List groups)
+        ...groups.whereType<Map>().map((group) => group['name']),
+    };
+    Map<Object?, Object?> identity(Map proxy) => Map.of(proxy)..remove('name');
+    final restored = Map<String, String>.from(selectedMap);
+    for (final entry in selectedMap.entries) {
+      if (names.contains(entry.value)) continue;
+      final previousNodes = oldProxies.whereType<Map>().where(
+        (proxy) => proxy['name'] == entry.value,
+      );
+      if (previousNodes.length != 1) continue;
+      final oldIdentity = identity(previousNodes.single);
+      final matches = candidates.where(
+        (proxy) =>
+            const DeepCollectionEquality().equals(oldIdentity, identity(proxy)),
+      );
+      if (matches.length != 1) continue;
+      final name = matches.single['name'];
+      if (name is String) restored[entry.key] = name;
+    }
+    return restored;
   }
 }
